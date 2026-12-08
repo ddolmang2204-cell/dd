@@ -15,10 +15,6 @@ process.on('uncaughtException', (err) => {
     console.error('[UNCAUGHT EXCEPTION]', err?.message || err);
 });
 
-if (ffmpegPath && process.platform !== 'win32' && fs.existsSync(ffmpegPath)) {
-    fs.chmodSync(ffmpegPath, 0o755);
-}
-
 const app = express();
 const PORT = process.env.PORT || process.env.RENDER_PORT || 10000;
 
