@@ -9,13 +9,8 @@ const { Client, GatewayIntentBits, Partials } = require('discord.js');
 const { joinVoiceChannel, getVoiceConnection, VoiceConnectionStatus } = require('@discordjs/voice');
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
-const ffmpegPath = require('ffmpeg-static');
 const express = require('express');
 
-process.on('unhandledRejection', (err) => {
-    console.error('[UNHANDLED REJECTION]', err?.message || err);
-});
 process.on('uncaughtException', (err) => {
     console.error('[UNCAUGHT EXCEPTION]', err?.message || err);
 });
