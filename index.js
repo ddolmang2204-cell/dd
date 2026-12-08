@@ -20,10 +20,8 @@ process.on('uncaughtException', (err) => {
     console.error('[UNCAUGHT EXCEPTION]', err?.message || err);
 });
 
-if (ffmpegPath && process.platform !== 'win32') {
-    execFile('chmod', ['+x', ffmpegPath], (err) => {
-        if (err) console.error('[FFMPEG CHMOD ERR]', err.message);
-    });
+if (ffmpegPath && process.platform !== 'win32' && fs.existsSync(ffmpegPath)) {
+    fs.chmodSync(ffmpegPath, 0o755);
 }
 
 const app = express();
