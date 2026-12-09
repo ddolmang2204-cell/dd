@@ -9,11 +9,22 @@ const { Client, GatewayIntentBits, Partials } = require('discord.js');
 const { joinVoiceChannel, getVoiceConnection, VoiceConnectionStatus } = require('@discordjs/voice');
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
+const ffmpegPath = require('ffmpeg-static');
 const express = require('express');
 
+process.on('unhandledRejection', (err) => {
+    console.error('[UNHANDLED REJECTION]', err?.message || err);
+});
 process.on('uncaughtException', (err) => {
     console.error('[UNCAUGHT EXCEPTION]', err?.message || err);
 });
+
+if (ffmpegPath && process.platform !== 'win32') {
+    execFile('chmod', ['+x', ffmpegPath], (err) => {
+        if (err) console.error('[FFMPEG CHMOD ERR]', err.message);
+    });
+}
 
 const app = express();
 const PORT = process.env.PORT || process.env.RENDER_PORT || 10000;
@@ -113,26 +124,17 @@ const state = {
 };
 
 const clients = [];
-const processedMessageIds = new Set();
+const claimedOnceKeys = new Set();
 
-const markMessageOnce = (messageId) => {
-    if (!messageId) return false;
-    if (processedMessageIds.has(messageId)) return false;
-    processedMessageIds.add(messageId);
-    if (processedMessageIds.size > 500) {
-        const first = processedMessageIds.values().next().value;
-        processedMessageIds.delete(first);
+const claimOnce = (key) => {
+    if (!key) return true;
+    if (claimedOnceKeys.has(key)) return false;
+    claimedOnceKeys.add(key);
+    if (claimedOnceKeys.size > 1000) {
+        const first = claimedOnceKeys.values().next().value;
+        claimedOnceKeys.delete(first);
     }
     return true;
-};
-
-const getRepresentativeClient = (guildId) => {
-    if (guildId) {
-        const inGuild = clients.find(({ client: c }) => c && c.isReady() && c.user && c.guilds.cache.has(guildId));
-        if (inGuild) return inGuild.client;
-    }
-    const firstReady = clients.find(({ client: c }) => c && c.isReady() && c.user);
-    return firstReady ? firstReady.client : null;
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -256,10 +258,6 @@ TOKENS.forEach((token, index) => {
             const userId = message.author.id;
             if (!adminList.includes(userId)) return;
 
-            // 같은 서버에 여러 봇이 있어도 한 메시지는 딱 1번만 처리
-            if (!markMessageOnce(message.id)) return;
-
-            const repClient = getRepresentativeClient(message.guild?.id) || client;
             const currentPrefix = state.prefix;
 
             if (state.autoReaction) {
@@ -278,8 +276,9 @@ TOKENS.forEach((token, index) => {
             const param = args.join(" ");
 
             const sendGuideOnce = async (text) => {
+                if (!claimOnce(`guide:${message.id}`)) return;
                 const content = `\`\`\`\n${text}\n\`\`\``;
-                const ch = await getTextChannelFast(repClient, message.channel.id);
+                const ch = await getTextChannelFast(client, message.channel.id);
                 if (ch) await ch.send(content).catch(() => {});
             };
 
@@ -297,12 +296,8 @@ TOKENS.forEach((token, index) => {
             if (state.sfTargets[message.channel.id] === userId && !hasPrefix) {
                 const randomCode = getRandomSixDigit();
                 const contentToMimic = `${message.content}\n-# 코린이 근성 이긴 횟수 < (${randomCode})`;
-                await Promise.allSettled(
-                    clients.map(async ({ client: cli }) => {
-                        const ch = await getTextChannelFast(cli, message.channel.id);
-                        if (ch) await ch.send(contentToMimic).catch(() => {});
-                    })
-                );
+                const ch = await getTextChannelFast(client, message.channel.id);
+                if (ch) await ch.send(contentToMimic).catch(() => {});
                 return;
             }
 
@@ -325,6 +320,7 @@ TOKENS.forEach((token, index) => {
             }
 
             if (command === "b") {
+                if (!claimOnce(`b:${message.id}`)) return;
                 const randomKey = generateLicenseKey();
                 const p = state.prefix;
                 const helpText = [
@@ -357,7 +353,9 @@ TOKENS.forEach((token, index) => {
                     `라이센스 코드 : ${randomKey}`
                 ].join("\n");
 
-                await sendGuideOnce(helpText);
+                const content = `\`\`\`\n${helpText}\n\`\`\``;
+                const ch = await getTextChannelFast(client, message.channel.id);
+                if (ch) await ch.send(content).catch(() => {});
                 return;
             }
 
@@ -558,8 +556,10 @@ TOKENS.forEach((token, index) => {
                     return;
                 }
 
+                state.relayRandomRange = { minMs: 70, maxMs: 130 };
+
                 await startImmortalRelay(
-                    `[+] ${clients.length}개 봇 지정 도배 시작.`,
+                    `[+] ${clients.length}개 봇 지정 도배 시작 (간격 70~130ms).`,
                     message.channel.id,
                     () => `${rawContent}\n-# 코린이 근성 이긴 횟수 < (${getRandomSixDigit()})`
                 );
@@ -691,11 +691,9 @@ TOKENS.forEach((token, index) => {
 
             if (command === "jm") {
                 if (!param) return;
-                for (const { client: cli } of clients) {
-                    try {
-                        if (cli.user) cli.user.setPresence({ activities: [{ name: param, type: 0 }] });
-                    } catch (err) {}
-                }
+                try {
+                    if (client.user) client.user.setPresence({ activities: [{ name: param, type: 0 }] });
+                } catch (err) {}
                 await sendGuideOnce("[+] 상태메시지가 변경되었습니다.");
                 return;
             }
@@ -705,7 +703,7 @@ TOKENS.forEach((token, index) => {
                 if (!target) return;
                 try {
                     await message.delete().catch(() => {});
-                    const ch = await getTextChannelFast(repClient, message.channel.id);
+                    const ch = await getTextChannelFast(client, message.channel.id);
                     if (ch) {
                         const sent = await ch.send(`<@${target.id}>`);
                         setTimeout(() => { sent.delete().catch(() => {}); }, 150);
@@ -717,11 +715,9 @@ TOKENS.forEach((token, index) => {
             if (command === "ssib") {
                 const statusType = args[0]?.toLowerCase();
                 if (['online', 'idle', 'dnd', 'invisible'].includes(statusType)) {
-                    for (const { client: cli } of clients) {
-                        try {
-                            if (cli.user) cli.user.setPresence({ status: statusType });
-                        } catch (err) {}
-                    }
+                    try {
+                        if (client.user) client.user.setPresence({ status: statusType });
+                    } catch (err) {}
                     await sendGuideOnce(`[+] 접속 상태가 ${statusType}(으)로 변경되었습니다.`);
                 }
                 return;
@@ -732,7 +728,7 @@ TOKENS.forEach((token, index) => {
                 if (!targetUser && args[0]) {
                     const rawId = args[0].replace(/<@!?>/g, '');
                     if (/^\d{17,19}$/.test(rawId)) {
-                        targetUser = await repClient.users.fetch(rawId).catch(() => null);
+                        targetUser = await client.users.fetch(rawId).catch(() => null);
                     }
                 }
 
@@ -755,14 +751,12 @@ TOKENS.forEach((token, index) => {
 
                 const runDmTick = async () => {
                     if (!taskObj.active || !state.dmTasks[targetId]) return;
-                    for (const { client: cli } of clients) {
-                        if (!taskObj.active || !state.dmTasks[targetId]) break;
-                        try {
-                            if (!cli || !cli.isReady()) continue;
-                            const u = await cli.users.fetch(targetId).catch(() => null);
+                    try {
+                        if (client && client.isReady()) {
+                            const u = await client.users.fetch(targetId).catch(() => null);
                             if (u) await u.send(spamContent).catch(() => {});
-                        } catch (err) {}
-                    }
+                        }
+                    } catch (err) {}
                     if (taskObj.active && state.dmTasks[targetId]) {
                         taskObj.timer = setTimeout(runDmTick, state.dmInterval);
                     }
@@ -775,7 +769,7 @@ TOKENS.forEach((token, index) => {
             if (command === "k") {
                 const count = Math.min(100, Math.max(1, parseInt(args[0], 10) || 10));
                 try {
-                    const ch = await getTextChannelFast(repClient, message.channel.id);
+                    const ch = await getTextChannelFast(client, message.channel.id);
                     if (ch) {
                         const fetched = await ch.messages.fetch({ limit: count });
                         for (const [, msg] of fetched) {
